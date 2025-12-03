@@ -1,0 +1,5 @@
+export { default as LiveSalesWidget } from './LiveSalesWidget'
+export { default as WeatherWidget } from './WeatherWidget'
+export { default as QuickStatsWidget } from './QuickStatsWidget'
+export { default as AlertsWidget } from './AlertsWidget'
+export { default as TopProductsWidget } from './TopProductsWidget'

@@ -1,0 +1,345 @@
+// Flow Analytics - Prisma Schema
+// Database: PostgreSQL 15+ (Neon)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================
+// CORE MODELS - Master Data
+// ===========================
+
+model Company {
+  id        String   @id @default(cuid())
+  naziv     String
+  pib       String   @unique
+  adresa    String?
+  telefon   String?
+  email     String?
+  aktivna   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  users    User[]
+  stations Station[]
+  suppliers Supplier[]
+  customers Customer[]
+
+  @@map("companies")
+}
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  password        String
+  ime             String
+  prezime         String
+  role            String   // admin, manager, analyst, viewer
+  companyId       String
+  aktivanKorisnik Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@index([companyId])
+  @@index([email])
+  @@map("users")
+}
+
+model Station {
+  id        String   @id @default(cuid())
+  companyId String
+  sifra     String   @unique
+  naziv     String
+  adresa    String?
+  grad      String?
+  region    String?
+  aktivna   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  company           Company             @relation(fields: [companyId], references: [id])
+  products          StationProduct[]
+  sales             Sale[]
+  inventorySnapshots InventorySnapshot[]
+  cashSnapshots     CashRegisterSnapshot[]
+
+  @@index([companyId])
+  @@index([sifra])
+  @@index([aktivna])
+  @@map("stations")
+}
+
+model Product {
+  id                String   @id @default(cuid())
+  sifra             String   @unique
+  naziv             String
+  kategorija        String   // fuel, shop, service
+  jedinicaMjere     String   // litar, komad, kg, etc.
+  pdvStopa          Float    @default(17.0)
+  aktivanProizvod   Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  stationProducts   StationProduct[]
+  saleItems         SaleItem[]
+  inventoryItems    InventoryItem[]
+
+  @@index([sifra])
+  @@index([kategorija])
+  @@map("products")
+}
+
+model StationProduct {
+  id              String   @id @default(cuid())
+  stationId       String
+  productId       String
+  nabavnaCijena   Float
+  prodajnaCijena  Float
+  minimalneZalihe Float?   // Minimalne zalihe za alert
+  maksimalneZalihe Float?  // Maksimalne zalihe
+  aktivanNaPumpi  Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  station Station @relation(fields: [stationId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([stationId, productId])
+  @@index([stationId])
+  @@index([productId])
+  @@map("station_products")
+}
+
+// ===========================
+// SALES & TRANSACTIONS
+// ===========================
+
+model Sale {
+  id             String   @id @default(cuid())
+  stationId      String
+  datumVrijeme   DateTime
+  ukupnoIznos    Float
+  ukupnoCOGS     Float    // Cost of Goods Sold
+  nacinPlacanja  String   // cash, card, bon, mix
+  posTransakcijaId String? @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  station Station    @relation(fields: [stationId], references: [id])
+  items   SaleItem[]
+
+  @@index([stationId])
+  @@index([datumVrijeme])
+  @@index([nacinPlacanja])
+  @@index([stationId, datumVrijeme])
+  @@map("sales")
+}
+
+model SaleItem {
+  id             String   @id @default(cuid())
+  saleId         String
+  productId      String
+  kolicina       Float
+  cijena         Float    // Prodajna cijena po jedinici
+  nabavnaCijena  Float    // Nabavna cijena po jedinici
+  popust         Float    @default(0.0)
+  ukupnoIznos    Float    // kolicina * cijena - popust
+  ukupnoCOGS     Float    // kolicina * nabavnaCijena
+  createdAt      DateTime @default(now())
+
+  // Relations
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+  @@map("sale_items")
+}
+
+model CashRegisterSnapshot {
+  id               String   @id @default(cuid())
+  stationId        String
+  snapshotDatumVrijeme DateTime
+  gotovina         Float
+  kartice          Float
+  ostalaPlacanja   Float    @default(0.0)
+  ocekivaniIznos   Float?
+  razlika          Float?   // actual - expected
+  createdAt        DateTime @default(now())
+
+  // Relations
+  station Station @relation(fields: [stationId], references: [id])
+
+  @@unique([stationId, snapshotDatumVrijeme])
+  @@index([stationId])
+  @@index([snapshotDatumVrijeme])
+  @@map("cash_register_snapshots")
+}
+
+// ===========================
+// INVENTORY MANAGEMENT
+// ===========================
+
+model InventorySnapshot {
+  id        String   @id @default(cuid())
+  stationId String
+  datum     DateTime
+  komentar  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  station Station         @relation(fields: [stationId], references: [id])
+  items   InventoryItem[]
+
+  @@index([stationId])
+  @@index([datum])
+  @@index([stationId, datum])
+  @@map("inventory_snapshots")
+}
+
+model InventoryItem {
+  id          String   @id @default(cuid())
+  snapshotId  String
+  productId   String
+  kolicina    Float
+  nabavnaCijena Float
+  vrijednost  Float    // kolicina * nabavnaCijena
+  createdAt   DateTime @default(now())
+
+  // Relations
+  snapshot InventorySnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  product  Product           @relation(fields: [productId], references: [id])
+
+  @@index([snapshotId])
+  @@index([productId])
+  @@map("inventory_items")
+}
+
+// ===========================
+// SUPPLIERS & CUSTOMERS (AR/AP)
+// ===========================
+
+model Supplier {
+  id        String   @id @default(cuid())
+  companyId String
+  naziv     String
+  pib       String?
+  adresa    String?
+  telefon   String?
+  email     String?
+  aktivanDobavljac Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  company  Company   @relation(fields: [companyId], references: [id])
+  invoices Invoice[] @relation("SupplierInvoices")
+
+  @@index([companyId])
+  @@map("suppliers")
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  companyId String
+  naziv     String
+  pib       String?
+  adresa    String?
+  telefon   String?
+  email     String?
+  aktivanKupac Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  company  Company   @relation(fields: [companyId], references: [id])
+  invoices Invoice[] @relation("CustomerInvoices")
+
+  @@index([companyId])
+  @@map("customers")
+}
+
+model Invoice {
+  id          String    @id @default(cuid())
+  companyId   String
+  brojFakture String
+  datumFakture DateTime
+  rokPlacanja DateTime
+  iznos       Float
+  tip         String    // AP (payables) ili AR (receivables)
+  supplierId  String?
+  customerId  String?
+  placeno     Boolean   @default(false)
+  datumPlacanja DateTime?
+  napomena    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  supplier Supplier? @relation("SupplierInvoices", fields: [supplierId], references: [id])
+  customer Customer? @relation("CustomerInvoices", fields: [customerId], references: [id])
+
+  @@index([companyId])
+  @@index([tip])
+  @@index([placeno])
+  @@index([datumFakture])
+  @@index([rokPlacanja])
+  @@map("invoices")
+}
+
+// ===========================
+// KPI & ANALYTICS CACHE
+// ===========================
+
+model KPICacheDaily {
+  id        String   @id @default(cuid())
+  stationId String?  // null = company level
+  companyId String
+  datum     DateTime
+  metric    String   // DIO, DSO, DPO, CCC, inventory_turnover, etc.
+  value     Float
+  metadata  Json?    // Additional data
+  createdAt DateTime @default(now())
+
+  @@unique([stationId, companyId, datum, metric])
+  @@index([companyId, datum])
+  @@index([metric])
+  @@map("kpi_cache_daily")
+}
+
+// ===========================
+// IMPORT LOGS & DATA QUALITY
+// ===========================
+
+model ImportLog {
+  id          String   @id @default(cuid())
+  fileName    String
+  fileType    String   // sales, cash, inventory, ar, ap
+  stationCode String?
+  period      DateTime?
+  receivedAt  DateTime @default(now())
+  processedAt DateTime?
+  status      String   // received, parsed, loaded, failed
+  rowsProcessed Int    @default(0)
+  rowsRejected  Int    @default(0)
+  errorMessage  String?
+
+  @@index([status])
+  @@index([fileType])
+  @@index([receivedAt])
+  @@map("import_logs")
+}
